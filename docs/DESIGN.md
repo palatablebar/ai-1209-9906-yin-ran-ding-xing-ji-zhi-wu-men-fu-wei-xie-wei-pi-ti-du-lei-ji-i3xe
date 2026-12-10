@@ -32,7 +32,14 @@ Top:         runner.py -> http_api.py / cli.py
 浮点加法不满足结合律，是微批/多烘箱分片数值漂移的根源。`chamber_shard_fold` 将每个有效残差按 `ROUND_HALF_EVEN` 量化为 `10**8` 倍整数，使跨分片合并满足严格交换律与结合律：
 - 标量统计：`valid_count`、`width_scaled_sum`、`skew_scaled_sum`、`width_sq_scaled`、`skew_sq_scaled`、`cross_scaled`、`tension_scaled_sum` 均以任意精度整型累加。
 - 集合摘要：将每个有效规范键的 128 位 `blake2b` 整数在模 `2**128` 环上累加，实现 O(1) 空间占用、顺序无关且完全可逆的 `parity_digest`。
-- 迟到匹布撤回：按 `lot_id` 保存有界整型增量槽；撤回某匹布时直接做整型与模 `2**128` 减法，结果与从未摄入该匹布完全按位一致。
+- 迟到匹布撤回：按 `lot_id` 撤回时，不再做“就地整型减法”，而是以 WAL 批次台账中该批次的存活明细为依据，按 `lot_id` 切片重算并合并（每片独立锚点，合并与整批严格等价），从而让撤回后的中心矩、漂移告警与“整批剔除该缸”完全一致，且对同一 `lot_id` 重复撤回幂等、可跨进程重启复用。
+
+### 2.3.1 撤回后的调参恢复（系统自主决策）
+撤回会改变超喂/扩幅梯度与漂移裁决，因此服务端按以下顺序决定是否立即恢复调参：
+1. 若仍有因果未来帧滞留在延迟队列（`awaiting_deferred_frames`），暂停提交步进；待水位前移、滞留帧落盘后再恢复。
+2. 若台账中仍存在未结算批次（`awaiting_unsettled_batches`），同样暂停，避免重复计入。
+3. 否则立即以存活明细重放步进（`reconciled_stable`）。
+暂停期间新批次仍入账，但以 `commit_held` 标记延迟提交；恢复时按入账序号仅对每个 `commit_held` 批次提交一次。该决策写入 `generation_baselines` 并随 `retract` 回执的 `tuning` 字段返回。
 
 ### 2.4 微批梯度累积与代际状态隔离
 `overfeed_grad_step` 在整型域累计微批超喂梯度与扩幅梯度，仅在提交步进时统一除以 `accum_valid_count`、叠加 L2 权重衰减、按活跃规则的 `clip_norm` 执行范数限幅，并按逆平方根步长衰减更新控制参数。一旦规则版本切换或发生退版，`generation_id` 单调递增，步进器自动清空未提交的旧代际微批梯度，并在回滚时恢复目标版本检查点参数，阻断旧代际梯度污染。
@@ -42,7 +49,7 @@ Top:         runner.py -> http_api.py / cli.py
 
 ## 3. SQLite WAL 持久化与并发一致性
 
-`stenter_state_wal` 维护 `stenter_rules`、`chamber_batches` 与 `weft_checkpoints` 三张表，文件模式下启用 `WAL` 日志与外键约束。所有写入操作包裹在 `BEGIN IMMEDIATE` 事务内，通过 `expected_version` / `expected_generation` 乐观锁防止并发换版写穿；重复提交相同 `batch_key` 时返回 `duplicate_replay=True` 且不重复累加梯度。
+`stenter_state_wal` 维护 `stenter_rules`、`chamber_batches`、`weft_checkpoints`、`batch_ledger`、`generation_baselines` 与 `retracted_lots` 表，文件模式下启用 `WAL` 日志与外键约束。所有写入操作包裹在 `BEGIN IMMEDIATE` 事务内，通过 `expected_version` / `expected_generation` 乐观锁防止并发换版写穿；重复提交相同 `batch_key` 时返回 `duplicate_replay=True` 且不重复累加梯度。`batch_ledger` 持久化每个微批的规范明细、结算状态与 `commit_held` 标记，进程中断后重放该台账即可恢复未结算布缸；`generation_baselines` 记录每代重放起点（超喂/扩幅参数与步数），使撤回与崩溃恢复都从同一确定起点重算。
 
 ## 4. 二期演进预留钩子
 

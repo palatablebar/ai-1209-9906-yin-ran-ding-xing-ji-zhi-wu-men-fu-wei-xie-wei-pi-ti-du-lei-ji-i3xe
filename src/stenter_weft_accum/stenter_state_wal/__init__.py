@@ -1,4 +1,5 @@
 from .contracts import (
+    BatchLedgerMeta,
     BatchReceipt,
     CheckpointSnapshot,
     OptimisticLockError,
@@ -9,6 +10,7 @@ from .contracts import (
 from .service import StenterStateWALStore
 
 __all__ = [
+    "BatchLedgerMeta",
     "BatchReceipt",
     "CheckpointSnapshot",
     "OptimisticLockError",

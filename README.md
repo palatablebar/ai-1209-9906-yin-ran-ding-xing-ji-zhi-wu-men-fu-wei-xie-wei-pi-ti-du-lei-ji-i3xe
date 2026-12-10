@@ -55,7 +55,7 @@ PYTHONPATH=src python3 -m stenter_weft_accum.cli serve --host 127.0.0.1 --port 8
 - `GET /api/v1/stenter/audit`：查询 SQLite WAL 规则版本历史、批次状态分布与检查点汇总。
 - `POST /api/v1/stenter/rules`：按乐观锁发布新版本针铗张力规则并切换代际。
 - `POST /api/v1/stenter/rollback`：回滚至历史规则版本、作废退版代际批次并隔离残留梯度。
-- `POST /api/v1/stenter/retract`：按 `lot_id` 精确撤回迟到或返修匹布的累积贡献。
+- `POST /api/v1/stenter/retract`：按 `lot_id` 撤回迟到或返修匹布的累积贡献；以批次台账重放重算超喂调参与漂移告警，与剔除该缸的整批一致，回执含 `tuning` 恢复调参结论。
 
 ## 二期演进预留扩展点
 

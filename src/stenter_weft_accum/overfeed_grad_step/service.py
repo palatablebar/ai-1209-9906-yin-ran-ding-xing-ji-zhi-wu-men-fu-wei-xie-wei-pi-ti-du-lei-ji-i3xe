@@ -111,6 +111,22 @@ class OverfeedGradStepper:
             self._step_count = restored_step_count
         return True
 
+    def restore_baseline(
+        self,
+        rule: RuleVersionRecord,
+        overfeed_param: float,
+        expand_param: float,
+        step_count: int,
+    ) -> None:
+        """Reset the stepper to a generation's deterministic replay origin."""
+        self._clear_pending_micro_grads()
+        self._rule_version = rule.rule_version
+        self._generation_id = rule.generation_id
+        self._overfeed_param = overfeed_param
+        self._expand_param = expand_param
+        self._step_count = step_count
+        self._last_isolated_stale = False
+
     def accumulate_micro_batch(
         self,
         accum: ScaledMicroAccum,

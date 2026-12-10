@@ -28,6 +28,14 @@
 3. **`weft_checkpoints`**：控制参数与定点整型累积检查点快照。
    - 主键：`checkpoint_id INTEGER PRIMARY KEY AUTOINCREMENT`
    - 核心字段：`rule_version`（外键）、`generation_id`、`watermark_ms`、`step_count`、`total_valid_count`、`width_scaled_sum`、`skew_scaled_sum`、`overfeed_param`、`expand_param`、`parity_digest`、`note`、`created_ms`。
+4. **`batch_ledger`**：微批明细台账，支撑撤回重算与崩溃恢复。
+   - 主键：`batch_key TEXT PRIMARY KEY`
+   - 核心字段：`rule_version`、`generation_id`、`lot_id`、`ordinal`、`watermark_ms`、`commit_step`、`commit_held`、`settled`、`status`、`digest`、`lot_ids`、`frames_json`、`created_ms`。
+5. **`generation_baselines`**：每代重放起点与调参恢复决策。
+   - 主键：`generation_id INTEGER PRIMARY KEY`
+   - 核心字段：`rule_version`、`overfeed_param`、`expand_param`、`step_count`、`watermark_ms`、`tuning_pending`、`tuning_reason`。
+6. **`retracted_lots`**：已撤回匹布集合，保证撤回对 `lot_id` 幂等且持久。
+   - 主键：`lot_id TEXT PRIMARY KEY`，含 `first_ordinal`、`retracted_ms`。
 
 ## 2. 数值不变量规格
 
@@ -68,7 +76,7 @@
 请求体需提供 `target_version`、`expected_current_version` 与可选 `reason`，返回 `rollback_audit`、`active_rule` 及恢复检查点后的 `stepper` 状态。目标版本不存在时返回 `404 Not Found`。
 
 ### `POST /api/v1/stenter/retract`
-请求体需提供 `lot_id`，撤回该匹布在 WAL 与整型累积器中的全部贡献并返回更新后的 `fold` 与 `checkpoint`。
+请求体需提供 `lot_id`，撤回该匹布在整型累积器中的全部贡献。服务端以 WAL 批次台账（`batch_ledger`）为准，按“剔除该 `lot_id` 的存活明细”确定性重放，重算超喂/扩幅参数与漂移告警，使结果与“从未摄入该缸”的整批一致；撤回对 `lot_id` 幂等且持久，乱序/重复重试不会二次扣减。返回更新后的 `fold`、`drift`、`checkpoint` 与 `tuning` 回执；`tuning` 字段说明系统是否立即恢复超喂调参及理由（`reconciled_stable` / `awaiting_deferred_frames` / `awaiting_unsettled_batches`）。
 
 ### `GET /api/v1/stenter/state` 与 `GET /api/v1/stenter/audit`
 分别返回运行态实时汇总（活跃规则、水位、延迟队列数、步进器参数、整型累积槽、漂移裁决）与 WAL 持久化审计统计。

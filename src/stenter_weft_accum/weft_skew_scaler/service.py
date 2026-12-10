@@ -65,6 +65,45 @@ def empty_chamber_bucket(chamber_idx: int, masked_count: int = 0) -> ChamberMome
     )
 
 
+def _compute_bucket_map(
+    frames: Sequence[SanitizedPinFrame],
+) -> Tuple[Dict[int, ChamberMomentBucket], List[int], List[int]]:
+    """Build per-chamber centered-moment buckets from a frame slice."""
+    by_chamber_active: Dict[int, List[SanitizedPinFrame]] = {}
+    by_chamber_masked: Dict[int, int] = {}
+    for frame in frames:
+        by_chamber_active.setdefault(frame.chamber_idx, [])
+        by_chamber_masked.setdefault(frame.chamber_idx, 0)
+        if frame.active:
+            by_chamber_active[frame.chamber_idx].append(frame)
+        else:
+            by_chamber_masked[frame.chamber_idx] += 1
+
+    buckets: Dict[int, ChamberMomentBucket] = {}
+    empty_chambers: List[int] = []
+    zero_var_chambers: List[int] = []
+
+    for cid in sorted(by_chamber_active.keys()):
+        active_list = by_chamber_active[cid]
+        masked_cnt = by_chamber_masked[cid]
+        if not active_list:
+            buckets[cid] = empty_chamber_bucket(cid, masked_count=masked_cnt)
+            empty_chambers.append(cid)
+            zero_var_chambers.append(cid)
+            continue
+        wa, ws, wm2, w_mean, w_std, w_zero = _compute_shifted_stats([f.width_mm for f in active_list])
+        sa, ss, sm2, s_mean, s_std, s_zero = _compute_shifted_stats([f.weft_skew_deg for f in active_list])
+        zero_guard = w_zero or s_zero
+        if zero_guard:
+            zero_var_chambers.append(cid)
+        buckets[cid] = ChamberMomentBucket(
+            cid, len(active_list), masked_cnt,
+            str(wa), str(ws), str(wm2), str(sa), str(ss), str(sm2),
+            w_mean, w_std, s_mean, s_std, zero_guard,
+        )
+    return buckets, empty_chambers, zero_var_chambers
+
+
 def merge_chamber_buckets(
     left: ChamberMomentBucket, right: ChamberMomentBucket
 ) -> ChamberMomentBucket:
@@ -131,38 +170,7 @@ class WeftSkewScaler:
         rule: RuleVersionRecord,
         reference_buckets: Optional[Dict[int, ChamberMomentBucket]] = None,
     ) -> ScalingReport:
-        by_chamber_active: Dict[int, List[SanitizedPinFrame]] = {}
-        by_chamber_masked: Dict[int, int] = {}
-        for frame in frames:
-            by_chamber_active.setdefault(frame.chamber_idx, [])
-            by_chamber_masked.setdefault(frame.chamber_idx, 0)
-            if frame.active:
-                by_chamber_active[frame.chamber_idx].append(frame)
-            else:
-                by_chamber_masked[frame.chamber_idx] += 1
-
-        buckets: Dict[int, ChamberMomentBucket] = {}
-        empty_chambers: List[int] = []
-        zero_var_chambers: List[int] = []
-
-        for cid in sorted(by_chamber_active.keys()):
-            active_list = by_chamber_active[cid]
-            masked_cnt = by_chamber_masked[cid]
-            if not active_list:
-                buckets[cid] = empty_chamber_bucket(cid, masked_count=masked_cnt)
-                empty_chambers.append(cid)
-                zero_var_chambers.append(cid)
-                continue
-            wa, ws, wm2, w_mean, w_std, w_zero = _compute_shifted_stats([f.width_mm for f in active_list])
-            sa, ss, sm2, s_mean, s_std, s_zero = _compute_shifted_stats([f.weft_skew_deg for f in active_list])
-            zero_guard = w_zero or s_zero
-            if zero_guard:
-                zero_var_chambers.append(cid)
-            buckets[cid] = ChamberMomentBucket(
-                cid, len(active_list), masked_cnt,
-                str(wa), str(ws), str(wm2), str(sa), str(ss), str(sm2),
-                w_mean, w_std, s_mean, s_std, zero_guard,
-            )
+        buckets, empty_chambers, zero_var_chambers = _compute_bucket_map(frames)
 
         signals: List[NormalizedPinSignal] = []
         valid_frames = 0
